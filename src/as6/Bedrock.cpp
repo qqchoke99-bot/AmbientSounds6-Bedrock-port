@@ -315,7 +315,7 @@ bool BedrockSignatures::resolveAll() {
     static const std::string biomeTemperatureSig =
         "? ? ? D1 ? ? ? 6D ? ? ? A9 ? ? ? F9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 57 D0 3B D5 F6 03 00 AA";
     static const std::string actorListSig =
-        "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 F4 03 00 AA";
+        "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 F4 03 00 AA";
 
     const std::vector<std::string> signatures{
         normalTickSig, clientUpdateSig, localPlayerSig, levelInitSig, levelDtorSig, timeSig,
@@ -458,14 +458,10 @@ std::string BedrockWorld::biome(int x, int y, int z) {
 
 double BedrockWorld::biomeTemperature(int x, int y, int z) {
     traceWorld("biomeTemperature");
-    if (blockSource_ && signatures_.biomeGetTemperature) {
-        const RawBlockPos position{x, y, z};
-        void* biome = reinterpret_cast<FnBlockSourceGetBiome>(signatures_.blockSourceGetBiome)(blockSource_, &position);
-        if (biome) {
-            const float value = reinterpret_cast<FnBiomeGetTemperature>(signatures_.biomeGetTemperature)(biome, position);
-            if (std::isfinite(value)) return value;
-        }
-    }
+    // PresenceFootsteps never calls a Biome::getTemperature game function; its
+    // signature here was unverified and crashed the process. Derive the
+    // temperature from the biome id instead (safe, and sufficient for the
+    // snow/desert ambience checks).
     const auto id = normalizeId(biome(x, y, z));
     if (id.find("desert") != std::string::npos || id.find("mesa") != std::string::npos) return 2.0;
     if (id.find("jungle") != std::string::npos) return 1.5;
@@ -476,12 +472,13 @@ double BedrockWorld::biomeTemperature(int x, int y, int z) {
 }
 
 int BedrockWorld::light(int x, int y, int z) {
+    (void)x;
+    (void)y;
+    (void)z;
     traceWorld("light");
-    if (blockSource_ && signatures_.blockSourceGetBrightness) {
-        const RawBlockPos position{x, y, z};
-        const int value = reinterpret_cast<FnBlockSourceGetBrightness>(signatures_.blockSourceGetBrightness)(blockSource_, position);
-        return std::clamp(value, 0, 15);
-    }
+    // PresenceFootsteps never calls BlockSource::getBrightness; the signature
+    // here was unverified. Return full light and let the engine's sky-access
+    // block scan drive cave/night detection instead of risking a bad call.
     return 15;
 }
 

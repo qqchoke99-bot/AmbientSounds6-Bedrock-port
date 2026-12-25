@@ -116,14 +116,23 @@ void Runtime::saveConfig() const {
     std::filesystem::create_directories(configFile_.parent_path(), code);
     std::ofstream file(configFile_, std::ios::trunc);
     if (!file) return;
-    file << "master_volume=" << formatFloat(settings_.masterVolume) << '\n'
+    // Persist the volume as a 0-100 percentage to match loadConfig (which divides
+    // by 100) and the ModMenu slider range. Writing the normalized 0-2 value made
+    // the next launch read 1.0/100 = 1% -- the "low volume on relaunch" bug.
+    file << "master_volume=" << formatFloat(settings_.masterVolume * 100.0) << '\n'
          << "muted=" << (settings_.muted ? 1 : 0) << '\n';
 }
 
 bool Runtime::applyKeyValue(std::string_view key, std::string_view value) {
     const std::string text(value);
-    if (key == "master_volume") settings_.masterVolume = std::clamp(parseFloat(text, 100.0f) / 100.0f, 0.0f, 2.0f);
-    else if (key == "muted") settings_.muted = text == "1" || text == "true";
+    if (key == "master_volume") {
+        const double parsed = parseFloat(text, 100.0f);
+        // New format stores a 0-100 percentage; old builds stored the normalized
+        // 0-2 value. A value <= 2.0 can only be the old format (a 0-2% volume is
+        // effectively silent), so treat it as already-normalized to migrate
+        // existing configs without the user having to re-set the slider.
+        settings_.masterVolume = std::clamp(parsed <= 2.0 ? parsed : parsed / 100.0, 0.0, 2.0);
+    } else if (key == "muted") settings_.muted = text == "1" || text == "true";
     else return false;
     return true;
 }

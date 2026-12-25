@@ -6,6 +6,12 @@
 #include <iostream>
 #include <sstream>
 
+#if defined(_WIN32)
+#define AS6_EXPORT __declspec(dllexport)
+#else
+#define AS6_EXPORT __attribute__((visibility("default")))
+#endif
+
 namespace as6 {
 namespace {
 
@@ -133,18 +139,18 @@ void Runtime::unregisterMenu() {
 
 } // namespace as6
 
-extern "C" bool PLMod_Load(JavaVM*, const PLModInfo* info) {
+extern "C" AS6_EXPORT bool PLMod_Load(JavaVM*, const PLModInfo* info) {
     return as6::Runtime::get().load(info);
 }
 
-extern "C" bool PLMod_Enable() {
+extern "C" AS6_EXPORT bool PLMod_Enable() {
     return as6::Runtime::get().enable();
 }
 
-extern "C" bool PLMod_Disable() {
+extern "C" AS6_EXPORT bool PLMod_Disable() {
     return as6::Runtime::get().disable();
 }
 
-extern "C" bool PLMod_Unload() {
+extern "C" AS6_EXPORT bool PLMod_Unload() {
     return as6::Runtime::get().unload();
 }

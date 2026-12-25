@@ -1,3 +1,0 @@
-[submodule "third_party/preloader-android"]
-	path = third_party/preloader-android
-	url = https://github.com/LiteLDev/preloader-android.git

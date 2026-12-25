@@ -155,5 +155,3 @@ void Runtime::unregisterMenu() {
 }
 
 } // namespace as6
-
-PL_REGISTER_MOD(as6::Runtime, as6::Runtime::get())

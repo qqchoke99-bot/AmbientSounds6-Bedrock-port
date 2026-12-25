@@ -15,8 +15,6 @@ struct BedrockSignatures {
     std::uintptr_t normalTick = 0;
     std::uintptr_t clientInstanceUpdate = 0;
     std::uintptr_t clientInstanceGetLocalPlayer = 0;
-    std::uintptr_t clientInstanceVtableAddress = 0;
-    bool clientInstanceVtableDirect = false;
     std::uintptr_t levelDtor = 0;
     std::uintptr_t time = 0;
     std::uintptr_t weatherIsRaining = 0;
@@ -77,8 +75,6 @@ public:
     std::atomic<void*> currentLevel_{nullptr};
     pl::memory::HookHandle normalTickHook_;
     pl::memory::HookHandle clientUpdateHook_;
-    void** clientUpdateSlot_ = nullptr;
-    bool installClientUpdateHook();
     pl::memory::HookHandle levelDtorHook_;
 };
 

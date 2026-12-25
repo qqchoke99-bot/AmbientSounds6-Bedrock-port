@@ -21,27 +21,53 @@ This repository contains a native Levi native-mod bridge and the original Ambien
 
 Other Minecraft versions, Android ABIs, and launchers are not supported by this build.
 
+## Project layout
+
+- `src/main.cpp` — Levi lifecycle entry point (`PL_REGISTER_MOD`).
+- `src/as6/Runtime.cpp` — `load` / `enable` / `disable` / `unload`, config, and Mod Menu.
+- `src/as6/Bedrock.cpp` — signature resolution, executable-mapping validation, and game hooks.
+- `src/as6/Audio.cpp` — FMOD backend.
+- `src/as6/Engine.cpp` — JSON-driven ambience engine.
+- `assets/ambientsounds/` — original AmbientSounds 6 resources.
+- `scripts/package_mod.py` — builds the root-level `.levipack` layout and generates `manifest.json` from `src/as6/Version.hpp`.
+- `tests/EngineTest.cpp` — host C++20 engine test.
+
 ## Build
 
-The release workflow builds with the Android NDK and uploads `ambientsounds-6.4.1-bedrock-1.26.62.1.levipack` as a workflow artifact. GitHub wraps the artifact download in a `.zip`; the downloaded zip contains the `.levipack`, which contains:
+Use **Android NDK r28c (`28.2.13676358`)** (matching LeviLauncher's bundled `libc++_shared.so`; NDK r29/r30 `c++_shared` introduces `std::__ndk1::__hash_memory`, which is missing in older runtime `libc++_shared.so` builds):
 
-```text
-ambientsounds/
-  manifest.json
-  libambientsounds.so
-  icon.png
-  assets/ambientsounds/
-  config.txt (created on first launch)
+```bash
+cmake -S . -B build-android -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-24 \
+  -DANDROID_STL=c++_shared \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DAS6_BUILD_TESTS=OFF
+cmake --build build-android --target ambientsounds -j
 ```
 
-Install the `ambientsounds` folder into the LeviLauncher native mod directory. The mod manifest points to `libambientsounds.so`; keep the `assets/ambientsounds` directory beside the library.
+Output artifacts are generated in `build-android/`:
 
-The project uses a pinned `preloader-android` submodule for the Levi lifecycle, hook, memory-signature, and Mod Menu APIs.
+- `libambientsounds.so`
+- `ambientsounds.levipack`
+
+The `.levipack` has a root-level layout, matching LeviLauncher's native-mod convention:
+
+```text
+manifest.json
+libambientsounds.so
+icon.png
+resources/ambientsounds/...
+```
+
+GitHub Actions automatically runs the host CMake/CTest suite and builds the `.levipack` using the GitHub-hosted Android NDK r28/r27 on push/PR via `.github/workflows/android.yml`.
 
 ## Runtime notes
 
-- The bridge resolves the target `1.26.62.1` signatures at load time. It does not use the target's symbol table.
-- If a required hook or signature cannot be resolved, the mod exits initialization rather than patching an unrelated function.
+- The bridge resolves target `1.26.62.1` signatures at load time. It does not use the target's symbol table.
+- `libminecraftpe.so` is not mapped as one contiguous ELF image: the read-only file mapping and the executable text mapping live at different addresses. Fallback offsets are therefore added to the **executable** mapping base, never to the first mapping. Every signature result is validated against `/proc/self/maps` before it is handed to `pl::memory::hook`; a non-executable hit is discarded instead of crashing the preloader's GlossHook.
+- If a required hook or signature cannot be resolved, the mod logs the failure and skips that hook rather than patching an unrelated function.
 - Weather, light, and temperature reads have conservative fallbacks when their optional target functions are unavailable.
 - Sound selection, aiming, fading, transitions, pause, and mute behavior are implemented natively and do not call Minecraft's Java-style sound event API.
 - The engine is configured for 2D ambience; positional attenuation is intentionally not used.
@@ -66,4 +92,4 @@ The repository is built and tested against the supplied 1.26.62.1 library signat
 
 The original AmbientSounds project is licensed under the GNU Lesser General Public License v3.0 or later. This port retains the original LGPL-3.0 text in `LICENSE` and attributes the original project and authors.
 
-The `preloader-android` dependency is included as a pinned Git submodule under its own license. The target Minecraft and FMOD libraries are not redistributed here.
+The `preloader-android` dependency is fetched by CMake under its own license. The target Minecraft and FMOD libraries are not redistributed here.

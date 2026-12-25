@@ -33,6 +33,7 @@ if(ANDROID)
     endif()
 
     add_library(ambientsounds SHARED
+        src/main.cpp
         src/as6/EngineConditions.cpp
         src/as6/Engine.cpp
         src/as6/Bedrock.cpp
@@ -50,11 +51,34 @@ if(ANDROID)
         ${AS6_ANDROID_LIB}
         dl)
     target_compile_options(ambientsounds PRIVATE
-        -Wall -Wextra
-        -fvisibility=hidden -fvisibility-inlines-hidden
-        -ffunction-sections -fdata-sections)
+        -Wall
+        -Wextra
+        -Wno-missing-field-initializers
+        -ffunction-sections
+        -fdata-sections
+        -fvisibility=hidden
+        -fvisibility-inlines-hidden
+        -fno-rtti)
     target_link_options(ambientsounds PRIVATE
         -Wl,--gc-sections
         -Wl,--hash-style=gnu
         -Wl,-z,max-page-size=16384)
+
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND CMAKE_STRIP)
+        add_custom_command(TARGET ambientsounds POST_BUILD
+            COMMAND "${CMAKE_STRIP}" --strip-unneeded "$<TARGET_FILE:ambientsounds>"
+            COMMENT "Stripping libambientsounds.so")
+    endif()
+
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(AS6_LEVIPACK_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ambientsounds.levipack")
+    add_custom_command(TARGET ambientsounds POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/package_mod.py"
+            --library "$<TARGET_FILE:ambientsounds>"
+            --assets-dir "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+            --version-header "${CMAKE_CURRENT_SOURCE_DIR}/src/as6/Version.hpp"
+            --output "${AS6_LEVIPACK_OUTPUT}"
+        BYPRODUCTS "${AS6_LEVIPACK_OUTPUT}"
+        COMMENT "Packaging ambientsounds.levipack")
 endif()

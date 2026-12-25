@@ -416,6 +416,8 @@ void Engine::update(World& world, Vec3 playerPosition, float eyeY) {
     }
     if (tick_ == 0) reset();
     analyzeFast(world, playerPosition, eyeY);
+    audio_.setPosition(static_cast<float>(playerPosition.x), static_cast<float>(playerPosition.y),
+                       static_cast<float>(playerPosition.z));
     selectDimensionAndBiomes();
     if (tick_ % static_cast<std::uint64_t>(std::max(1, settings_.environmentTickTime)) == 0) {
         analyzeTerrain(world);
@@ -490,9 +492,21 @@ void Engine::selectDimensionAndBiomes() {
             auto selection = currentDimension_->biomeSelector->value(environment_, *this);
             environment_.biomeVolume = selection ? selection->volume() : 0.0;
         }
+        std::unordered_set<std::string> selectedTypes;
         for (const auto& [type, selector] : currentDimension_->biomeTypeSelectors) {
             auto selection = selector->value(environment_, *this);
             environment_.biomeTypeVolumes[type] = selection ? selection->volume() : 0.0;
+            selectedTypes.insert(type);
+        }
+        // Biome types without an explicit selector (notably "underground") default
+        // to 1.0, which made cave ambience play on the surface. Derive them from
+        // sky access so "underground" only activates when the player is sheltered
+        // and "surface" fades out underground.
+        const double sky = std::clamp(environment_.airPocket.sky, 0.0, 1.0);
+        for (const auto& type : settings_.biomeTypes) {
+            if (selectedTypes.count(type)) continue;
+            if (type == "underground") environment_.biomeTypeVolumes[type] = 1.0 - sky;
+            else if (type == "surface") environment_.biomeTypeVolumes[type] = sky;
         }
     } else {
         environment_.biomeVolume = 0.0;

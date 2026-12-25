@@ -484,14 +484,26 @@ int BedrockWorld::light(int x, int y, int z) {
 
 std::string BedrockWorld::dimensionId() {
     traceWorld("dimensionId");
-    if (blockSource_ && signatures_.blockSourceGetDimensionId) {
-        const int id = reinterpret_cast<FnBlockSourceGetDimensionId>(signatures_.blockSourceGetDimensionId)(blockSource_);
-        if (id == 1) return "minecraft:nether";
-        if (id == 2) return "minecraft:the_end";
-        if (id == 0) return "minecraft:overworld";
-        return "minecraft:custom";
+    // Derive the dimension from the biome id. blockSourceGetDimensionId has no
+    // verified signature (PresenceFootsteps never calls it) and returned bogus
+    // values, and the assets match unprefixed Java-style names ("nether",
+    // "the_end", "overworld"). Bedrock biome ids encode the dimension.
+    const Vec3 pos = readActorPosition(player_);
+    const std::string biomeId = normalizeId(biome(static_cast<int>(std::floor(pos.x)),
+                                                  static_cast<int>(std::floor(pos.y)),
+                                                  static_cast<int>(std::floor(pos.z))));
+    std::string result = "overworld";
+    if (biomeId.rfind("nether", 0) == 0 || biomeId == "soul_sand_valley" || biomeId == "crimson_forest" ||
+        biomeId == "warped_forest" || biomeId == "basalt_deltas") {
+        result = "nether";
+    } else if (biomeId.rfind("the_end", 0) == 0 || biomeId.rfind("end_", 0) == 0) {
+        result = "the_end";
     }
-    return "minecraft:overworld";
+    static int calls = 0;
+    if (calls++ < 5) {
+        pl::log::Logger::getOrCreate("AmbientSounds").info("dimension: biome={} -> {}", biomeId, result);
+    }
+    return result;
 }
 
 int BedrockWorld::timeOfDay() {

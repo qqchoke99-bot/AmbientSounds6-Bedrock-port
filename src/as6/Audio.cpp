@@ -17,6 +17,13 @@ constexpr unsigned int kFmodLoopNormal = 0x00000001u;
 constexpr unsigned int kFmod2D = 0x00000008u;
 constexpr unsigned int kFmodTimeUnitMs = 0x00000000u;
 
+// FMOD_VECTOR { float x, y, z; }
+struct FmodVector {
+    float x;
+    float y;
+    float z;
+};
+
 using FnSystemCreate = FMOD_RESULT (*)(void**, unsigned int);
 using FnSystemInit = FMOD_RESULT (*)(void*, int, unsigned int, void*);
 using FnSystemUpdate = FMOD_RESULT (*)(void*);
@@ -35,6 +42,9 @@ using FnChannelSetLoopCount = FMOD_RESULT (*)(void*, int);
 using FnChannelSetVolume = FMOD_RESULT (*)(void*, float);
 using FnChannelSetPitch = FMOD_RESULT (*)(void*, float);
 using FnChannelSetPosition = FMOD_RESULT (*)(void*, unsigned int, unsigned int);
+using FnChannelSet3DAttributes = FMOD_RESULT (*)(void*, const FmodVector*, const FmodVector*);
+using FnSystemSet3DListenerAttributes =
+    FMOD_RESULT (*)(void*, int, const FmodVector*, const FmodVector*, const FmodVector*, const FmodVector*);
 using FnChannelIsPlaying = FMOD_RESULT (*)(void*, unsigned char*);
 using FnChannelStop = FMOD_RESULT (*)(void*);
 
@@ -56,6 +66,8 @@ FnChannelSetLoopCount gChannelSetLoopCount = nullptr;
 FnChannelSetVolume gChannelSetVolume = nullptr;
 FnChannelSetPitch gChannelSetPitch = nullptr;
 FnChannelSetPosition gChannelSetPosition = nullptr;
+FnChannelSet3DAttributes gChannelSet3DAttributes = nullptr;
+FnSystemSet3DListenerAttributes gSystemSet3DListenerAttributes = nullptr;
 FnChannelIsPlaying gChannelIsPlaying = nullptr;
 FnChannelStop gChannelStop = nullptr;
 
@@ -114,8 +126,13 @@ bool FmodAudio::initialize(const std::filesystem::path& resourceRoot, bool allow
     resolve(handle_, "FMOD_Channel_SetVolume", gChannelSetVolume);
     resolve(handle_, "FMOD_Channel_SetPitch", gChannelSetPitch);
     resolve(handle_, "FMOD_Channel_SetPosition", gChannelSetPosition);
+    resolve(handle_, "FMOD_Channel_Set3DAttributes", gChannelSet3DAttributes);
+    resolve(handle_, "FMOD_System_Set3DListenerAttributes", gSystemSet3DListenerAttributes);
     resolve(handle_, "FMOD_Channel_IsPlaying", gChannelIsPlaying);
     resolve(handle_, "FMOD_Channel_Stop", gChannelStop);
+    // Route ambience through the master sound channel group (not the UI group) so
+    // it respects the in-game Sound volume and is treated as world audio.
+    useMasterGroup_.store(true, std::memory_order_release);
 
     if (create && !createHook_.installed()) {
         createHook_ = pl::memory::HookHandle(create, reinterpret_cast<void*>(&hookSystemCreate),
@@ -148,7 +165,8 @@ void* FmodAudio::getOrCreateSound(void* system, const std::string& path, bool lo
     const std::string key = path + (loop ? "|loop" : "|once");
     if (const auto it = soundCache_.find(key); it != soundCache_.end()) return it->second;
     if (!gCreateSound) return nullptr;
-    const unsigned int mode = kFmodDefault | kFmod2D | (loop ? kFmodLoopNormal : 0u);
+    // 3D sound (no FMOD_2D): the ambience is positional world audio, not UI.
+    const unsigned int mode = kFmodDefault | (loop ? kFmodLoopNormal : 0u);
     void* sound = nullptr;
     if (gCreateSound(system, path.c_str(), mode, nullptr, &sound) != 0 || !sound) return nullptr;
     if (gSoundSetMode) gSoundSetMode(sound, mode);
@@ -188,11 +206,12 @@ std::uint64_t FmodAudio::play(const std::string& relativePath, bool loop, float 
     void* channel = nullptr;
     void* group = getOutputGroup(system);
     if (gPlaySound(system, sound, group, 1, &channel) != 0 || !channel) return 0;
-    const unsigned int mode = kFmodDefault | kFmod2D | (loop ? kFmodLoopNormal : 0u);
+    const unsigned int mode = kFmodDefault | (loop ? kFmodLoopNormal : 0u);
     if (gChannelSetMode) gChannelSetMode(channel, mode);
     if (gChannelSetLoopCount) gChannelSetLoopCount(channel, loop ? 0 : -1);
     if (gChannelSetVolume) gChannelSetVolume(channel, std::clamp(volume, 0.0f, 2.0f));
     if (gChannelSetPitch) gChannelSetPitch(channel, std::clamp(pitch, 0.5f, 2.0f));
+    apply3DAttributes(channel);
     if (randomOffset && gSoundGetLength && gChannelSetPosition) {
         unsigned int length = 0;
         if (gSoundGetLength(sound, &length, kFmodTimeUnitMs) == 0 && length > 0) {
@@ -213,6 +232,32 @@ void FmodAudio::update(std::uint64_t channel, float volume, float pitch) {
     void* handle = reinterpret_cast<void*>(channel);
     if (gChannelSetVolume) gChannelSetVolume(handle, std::clamp(volume, 0.0f, 2.0f));
     if (gChannelSetPitch) gChannelSetPitch(handle, std::clamp(pitch, 0.5f, 2.0f));
+    apply3DAttributes(handle);
+}
+
+void FmodAudio::apply3DAttributes(void* channel) {
+    if (!channel || !gChannelSet3DAttributes) return;
+    const FmodVector position{posX_.load(std::memory_order_relaxed),
+                              posY_.load(std::memory_order_relaxed),
+                              posZ_.load(std::memory_order_relaxed)};
+    const FmodVector velocity{0.0f, 0.0f, 0.0f};
+    gChannelSet3DAttributes(channel, &position, &velocity);
+}
+
+void FmodAudio::setPosition(float x, float y, float z) {
+    posX_.store(x, std::memory_order_relaxed);
+    posY_.store(y, std::memory_order_relaxed);
+    posZ_.store(z, std::memory_order_relaxed);
+    // Keep the FMOD listener on the camera so sounds positioned at the player
+    // stay at distance 0 (no attenuation) while still being 3D world audio.
+    void* system = system_.load(std::memory_order_acquire);
+    if (system && gSystemSet3DListenerAttributes) {
+        const FmodVector position{x, y, z};
+        const FmodVector velocity{0.0f, 0.0f, 0.0f};
+        const FmodVector forward{0.0f, 0.0f, 1.0f};
+        const FmodVector up{0.0f, 1.0f, 0.0f};
+        gSystemSet3DListenerAttributes(system, 0, &position, &velocity, &forward, &up);
+    }
 }
 
 bool FmodAudio::isPlaying(std::uint64_t channel) {

@@ -110,6 +110,9 @@ public:
     virtual void update(std::uint64_t channel, float volume, float pitch) = 0;
     virtual bool isPlaying(std::uint64_t channel) = 0;
     virtual void stop(std::uint64_t channel) = 0;
+    // Optional 3D listener/position update. Backends that only play 2D audio can
+    // ignore this; FmodAudio uses it to keep 3D sounds at the player position.
+    virtual void setPosition(float x, float y, float z) { (void)x; (void)y; (void)z; }
 };
 
 struct RuntimeConfig {

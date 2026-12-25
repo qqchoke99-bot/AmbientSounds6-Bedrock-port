@@ -29,6 +29,7 @@ public:
     void update(std::uint64_t channel, float volume, float pitch) override;
     bool isPlaying(std::uint64_t channel) override;
     void stop(std::uint64_t channel) override;
+    void setPosition(float x, float y, float z) override;
 
 private:
     FmodAudio() = default;
@@ -41,6 +42,12 @@ private:
     std::atomic<void*> system_{nullptr};
     std::atomic<bool> useMasterGroup_{false};
     std::mutex mutex_;
+    // Player/listener position, updated each tick so 3D sounds sit at distance 0
+    // (full volume) and the FMOD listener tracks the camera.
+    std::atomic<float> posX_{0.0f};
+    std::atomic<float> posY_{0.0f};
+    std::atomic<float> posZ_{0.0f};
+    void apply3DAttributes(void* channel);
     std::unordered_map<std::string, void*> soundCache_;
     void* outputGroup_ = nullptr;
     pl::memory::HookHandle createHook_;

@@ -1,9 +1,11 @@
 #include "as6/Bedrock.hpp"
 
+#include <pl/Logger.hpp>
 #include <pl/memory/Signature.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -174,6 +176,20 @@ void* hookLevelDtor(void* level) {
     return result;
 }
 
+std::uintptr_t moduleBase(const char* name) {
+    FILE* maps = std::fopen("/proc/self/maps", "r");
+    if (!maps) return 0;
+    char line[1024];
+    std::uintptr_t base = 0;
+    while (std::fgets(line, sizeof(line), maps)) {
+        if (!std::strstr(line, name)) continue;
+        std::sscanf(line, "%lx-", &base);
+        break;
+    }
+    std::fclose(maps);
+    return base;
+}
+
 } // namespace
 
 bool BedrockSignatures::resolveAll() {
@@ -230,6 +246,32 @@ bool BedrockSignatures::resolveAll() {
     blockSourceGetBrightness = get(brightnessSig);
     biomeGetTemperature = get(biomeTemperatureSig);
     actorManagerList = get(actorListSig);
+
+    auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+    const auto base = moduleBase(kModule);
+    auto fallback = [&](std::uintptr_t value, std::uintptr_t offset, const char* name) {
+        if (value == 0 && base != 0) {
+            value = base + offset;
+            logger.warn("{} signature not resolved; using 1.26.62.1 fallback offset", name);
+        }
+        if (value == 0) logger.error("{} could not be resolved", name);
+        return value;
+    };
+    normalTick = fallback(normalTick, 0xaf5e7a0, "normalTick");
+    clientInstanceUpdate = fallback(clientInstanceUpdate, 0x9b7b338, "clientInstanceUpdate");
+    clientInstanceGetLocalPlayer = fallback(clientInstanceGetLocalPlayer, 0x9b7f6d0, "clientInstanceGetLocalPlayer");
+    levelDtor = fallback(levelDtor, 0x10b0ad60, "levelDtor");
+    time = fallback(time, 0x10b13b28, "time");
+    weatherIsRaining = fallback(weatherIsRaining, 0x10aa0df4, "weatherIsRaining");
+    weatherGetRainLevel = fallback(weatherGetRainLevel, 0x10aa0d64, "weatherGetRainLevel");
+    weatherIsLightning = fallback(weatherIsLightning, 0x10aa0d9c, "weatherIsLightning");
+    blockSourceGetBiome = fallback(blockSourceGetBiome, 0x1037b438, "blockSourceGetBiome");
+    blockSourceGetBlock = fallback(blockSourceGetBlock, 0x10371934, "blockSourceGetBlock");
+    blockSourceGetDimensionId = fallback(blockSourceGetDimensionId, 0x1036f230, "blockSourceGetDimensionId");
+    blockSourceGetBrightness = fallback(blockSourceGetBrightness, 0x10373584, "blockSourceGetBrightness");
+    biomeGetTemperature = fallback(biomeGetTemperature, 0x10aa0260, "biomeGetTemperature");
+    actorManagerList = fallback(actorManagerList, 0x103b4e40, "actorManagerList");
+
     return normalTick != 0 && clientInstanceUpdate != 0 && clientInstanceGetLocalPlayer != 0 &&
            blockSourceGetBlock != 0 && blockSourceGetBiome != 0;
 }
@@ -390,10 +432,14 @@ bool BedrockBridge::install(Engine& engine) {
             reinterpret_cast<void*>(&hookLevelDtor),
             reinterpret_cast<void**>(&gOrigLevelDtor));
     }
+    auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+    if (!normalTickHook_.installed()) logger.error("normalTick hook failed");
+    if (!clientUpdateHook_.installed()) logger.error("clientInstanceUpdate hook failed");
     if (!normalTickHook_.installed() || !clientUpdateHook_.installed()) {
         uninstall();
         return false;
     }
+    logger.info("AmbientSounds hooks installed");
     return true;
 }
 

@@ -267,6 +267,14 @@ bool BedrockSignatures::resolveAll() {
     biomeGetTemperature = get(biomeTemperatureSig);
     actorManagerList = get(actorListSig);
     clientInstanceVtableAddress = get(clientVtableSig);
+    if (clientInstanceVtableAddress) {
+        if (const auto resolvedVtable = resolveArm64Address(clientInstanceVtableAddress)) {
+            clientInstanceVtableAddress = resolvedVtable;
+            clientInstanceVtableDirect = true;
+        } else {
+            clientInstanceVtableAddress = 0;
+        }
+    }
 
     auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
     const auto base = moduleBase(kModule);
@@ -292,6 +300,8 @@ bool BedrockSignatures::resolveAll() {
     blockSourceGetBrightness = fallback(blockSourceGetBrightness, 0x10373584, "blockSourceGetBrightness");
     biomeGetTemperature = fallback(biomeGetTemperature, 0x10aa0260, "biomeGetTemperature");
     actorManagerList = fallback(actorManagerList, 0x103b4e40, "actorManagerList");
+    clientInstanceVtableAddress = fallback(clientInstanceVtableAddress, 0xe66f70, "clientInstanceVtableAddress");
+    clientInstanceVtableDirect = true;
 
     return normalTick != 0 && clientInstanceUpdate != 0 && clientInstanceGetLocalPlayer != 0 &&
            blockSourceGetBlock != 0 && blockSourceGetBiome != 0;
@@ -434,7 +444,9 @@ BedrockBridge& BedrockBridge::get() {
 }
 
 bool BedrockBridge::installClientUpdateHook() {
-    const auto vtable = resolveArm64Address(signatures_.clientInstanceVtableAddress);
+    const auto vtable = signatures_.clientInstanceVtableDirect
+                            ? signatures_.clientInstanceVtableAddress
+                            : resolveArm64Address(signatures_.clientInstanceVtableAddress);
     if (!vtable || !signatures_.clientInstanceUpdate) return false;
     auto* slot = reinterpret_cast<void**>(vtable + 11 * sizeof(void*));
     const long pageSize = sysconf(_SC_PAGESIZE);

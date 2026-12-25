@@ -6,12 +6,6 @@
 #include <iostream>
 #include <sstream>
 
-#if defined(_WIN32)
-#define AS6_EXPORT __declspec(dllexport)
-#else
-#define AS6_EXPORT __attribute__((visibility("default")))
-#endif
-
 namespace as6 {
 namespace {
 
@@ -34,13 +28,12 @@ Runtime& Runtime::get() {
     return instance;
 }
 
-bool Runtime::load(const PLModInfo* info) {
+bool Runtime::load(pl::mod::ModContext& context) {
     try {
-        if (!info || !info->mod_root_path) return false;
-        const auto root = std::filesystem::path(info->mod_root_path);
+        const auto root = context.modRootPath();
         configFile_ = root / "config.txt";
         resourceRoot_ = root / "assets" / "ambientsounds";
-        modId_ = info->mod_id ? info->mod_id : std::string(ModId);
+        modId_ = context.id();
         loadConfig();
         FmodAudio::get().initialize(resourceRoot_, false);
         engine_ = std::make_unique<Engine>(resourceRoot_, FmodAudio::get());
@@ -56,14 +49,14 @@ bool Runtime::load(const PLModInfo* info) {
     }
 }
 
-bool Runtime::enable() {
+bool Runtime::enable(pl::mod::ModContext&) {
     if (!loaded_ || !engine_) return false;
     if (!BedrockBridge::get().install(*engine_)) return false;
     enabled_ = true;
     return true;
 }
 
-bool Runtime::disable() {
+bool Runtime::disable(pl::mod::ModContext&) {
     if (!enabled_) return true;
     BedrockBridge::get().uninstall();
     if (engine_) engine_->reset();
@@ -72,8 +65,13 @@ bool Runtime::disable() {
     return true;
 }
 
-bool Runtime::unload() {
-    disable();
+bool Runtime::unload(pl::mod::ModContext&) {
+    if (enabled_) {
+        BedrockBridge::get().uninstall();
+        enabled_ = false;
+    }
+    if (engine_) engine_->reset();
+    saveConfig();
     unregisterMenu();
     FmodAudio::get().shutdown();
     engine_.reset();
@@ -139,18 +137,4 @@ void Runtime::unregisterMenu() {
 
 } // namespace as6
 
-extern "C" AS6_EXPORT bool PLMod_Load(JavaVM*, const PLModInfo* info) {
-    return as6::Runtime::get().load(info);
-}
-
-extern "C" AS6_EXPORT bool PLMod_Enable() {
-    return as6::Runtime::get().enable();
-}
-
-extern "C" AS6_EXPORT bool PLMod_Disable() {
-    return as6::Runtime::get().disable();
-}
-
-extern "C" AS6_EXPORT bool PLMod_Unload() {
-    return as6::Runtime::get().unload();
-}
+PL_REGISTER_MOD(as6::Runtime, as6::Runtime::get())

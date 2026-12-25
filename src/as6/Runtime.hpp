@@ -5,7 +5,7 @@
 #include "as6/Engine.hpp"
 #include "as6/Version.hpp"
 
-#include "pl/legacy/LegacyMod.h"
+#include <pl/Mod.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -23,10 +23,10 @@ class Runtime {
 public:
     static Runtime& get();
 
-    bool load(const PLModInfo* info);
-    bool enable();
-    bool disable();
-    bool unload();
+    bool load(pl::mod::ModContext& context);
+    bool enable(pl::mod::ModContext& context);
+    bool disable(pl::mod::ModContext& context);
+    bool unload(pl::mod::ModContext& context);
 
 private:
     Runtime() = default;

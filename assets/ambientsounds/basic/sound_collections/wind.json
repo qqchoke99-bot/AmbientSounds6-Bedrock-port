@@ -1,0 +1,20 @@
+{
+    "sounds": [
+        {
+            "name": "light-wind",
+            "category": "wind",
+            "files": [
+                "ambientsounds:wind.light-wind",
+                "ambientsounds:wind.light-wind2"
+            ],
+            "transition": 200,
+            "air": {
+                "min": 0.6
+            },
+            "length": {
+                "min": 1000,
+                "max": 5000
+            }
+        }
+    ]
+}

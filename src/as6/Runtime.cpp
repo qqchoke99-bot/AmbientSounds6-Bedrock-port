@@ -7,6 +7,10 @@
 #include <iostream>
 #include <sstream>
 
+__attribute__((constructor)) static void as6LibraryLoaded() {
+    pl::log::Logger::getOrCreate("AmbientSounds").info("library loaded");
+}
+
 namespace as6 {
 namespace {
 

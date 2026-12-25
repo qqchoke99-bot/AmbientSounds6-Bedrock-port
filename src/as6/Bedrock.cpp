@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sys/mman.h>
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -190,6 +193,21 @@ std::uintptr_t moduleBase(const char* name) {
     return base;
 }
 
+std::uintptr_t resolveArm64Address(std::uintptr_t address) {
+    if (!address) return 0;
+    std::uint32_t instructions[2]{};
+    std::memcpy(instructions, reinterpret_cast<const void*>(address), sizeof(instructions));
+    const auto page = instructions[0];
+    const auto add = instructions[1];
+    const auto reg = page & 31u;
+    if ((page & 0x9f000000u) != 0x90000000u || (add & 0xffc00000u) != 0x91000000u ||
+        ((add >> 5) & 31u) != reg || (add & 31u) != reg) return 0;
+    const auto immediate = static_cast<std::int64_t>(((page >> 29) & 3u) | ((page >> 3) & 0x1ffffcu));
+    const auto offset = (immediate >= 0x100000 ? immediate - 0x200000 : immediate) * 4096;
+    return static_cast<std::uintptr_t>(static_cast<std::intptr_t>(address & ~std::uintptr_t{4095}) + offset +
+                                       ((add >> 10) & 4095u));
+}
+
 } // namespace
 
 bool BedrockSignatures::resolveAll() {
@@ -221,12 +239,14 @@ bool BedrockSignatures::resolveAll() {
     static const std::string biomeTemperatureSig =
         "? ? ? D1 ? ? ? 6D ? ? ? A9 ? ? ? F9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 57 D0 3B D5 F6 03 00 AA";
     static const std::string actorListSig =
-        "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 F4 03 00 AA";
+        "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 F4 03 00 AA";
+    static const std::string clientVtableSig =
+        "? ? ? ? ? ? ? 91 FC 03 13 AA ? ? ? 91 ? ? ? 91 68 02 00 F9 69 AA 01 A9 ? ? ? 91 ? ? ? 91 69 2A 06 A9";
 
     const std::vector<std::string> signatures{
         normalTickSig, clientUpdateSig, localPlayerSig, levelDtorSig, timeSig,
         weatherRainingSig, weatherRainLevelSig, weatherLightningSig, biomeSig, blockSig,
-        dimensionIdSig, brightnessSig, biomeTemperatureSig, actorListSig};
+        dimensionIdSig, brightnessSig, biomeTemperatureSig, actorListSig, clientVtableSig};
     auto resolved = pl::memory::resolveSignatures(signatures, kModule);
     auto get = [&](const std::string& signature) -> std::uintptr_t {
         const auto it = resolved.find(signature);
@@ -246,6 +266,7 @@ bool BedrockSignatures::resolveAll() {
     blockSourceGetBrightness = get(brightnessSig);
     biomeGetTemperature = get(biomeTemperatureSig);
     actorManagerList = get(actorListSig);
+    clientInstanceVtableAddress = get(clientVtableSig);
 
     auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
     const auto base = moduleBase(kModule);
@@ -412,6 +433,27 @@ BedrockBridge& BedrockBridge::get() {
     return instance;
 }
 
+bool BedrockBridge::installClientUpdateHook() {
+    const auto vtable = resolveArm64Address(signatures_.clientInstanceVtableAddress);
+    if (!vtable || !signatures_.clientInstanceUpdate) return false;
+    auto* slot = reinterpret_cast<void**>(vtable + 11 * sizeof(void*));
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0) return false;
+    const auto address = reinterpret_cast<std::uintptr_t>(slot);
+    const auto page = address - address % static_cast<std::uintptr_t>(pageSize);
+    auto* mapping = reinterpret_cast<void*>(page);
+    if (mprotect(mapping, pageSize, PROT_READ | PROT_WRITE) != 0) return false;
+    void* expected = reinterpret_cast<void*>(signatures_.clientInstanceUpdate);
+    const bool changed = __atomic_compare_exchange_n(slot, &expected,
+                                                     reinterpret_cast<void*>(&hookClientInstanceUpdate),
+                                                     false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    mprotect(mapping, pageSize, PROT_READ);
+    if (!changed) return false;
+    clientUpdateSlot_ = slot;
+    gOrigClientUpdate = reinterpret_cast<FnClientInstanceUpdate>(signatures_.clientInstanceUpdate);
+    return true;
+}
+
 bool BedrockBridge::install(Engine& engine) {
     engine_ = &engine;
     if (!signatures_.resolveAll()) {
@@ -422,20 +464,17 @@ bool BedrockBridge::install(Engine& engine) {
         reinterpret_cast<void*>(signatures_.normalTick),
         reinterpret_cast<void*>(&hookNormalTick),
         reinterpret_cast<void**>(&gOrigNormalTick));
-    clientUpdateHook_ = pl::memory::HookHandle(
-        reinterpret_cast<void*>(signatures_.clientInstanceUpdate),
-        reinterpret_cast<void*>(&hookClientInstanceUpdate),
-        reinterpret_cast<void**>(&gOrigClientUpdate));
     if (signatures_.levelDtor) {
         levelDtorHook_ = pl::memory::HookHandle(
             reinterpret_cast<void*>(signatures_.levelDtor),
             reinterpret_cast<void*>(&hookLevelDtor),
             reinterpret_cast<void**>(&gOrigLevelDtor));
     }
+    const bool clientUpdateOk = installClientUpdateHook();
     auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
     if (!normalTickHook_.installed()) logger.error("normalTick hook failed");
-    if (!clientUpdateHook_.installed()) logger.error("clientInstanceUpdate hook failed");
-    if (!normalTickHook_.installed() || !clientUpdateHook_.installed()) {
+    if (!clientUpdateOk) logger.error("clientInstanceUpdate vtable hook failed");
+    if (!normalTickHook_.installed() || !clientUpdateOk) {
         uninstall();
         return false;
     }
@@ -444,6 +483,22 @@ bool BedrockBridge::install(Engine& engine) {
 }
 
 void BedrockBridge::uninstall() {
+    if (clientUpdateSlot_) {
+        const long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize > 0) {
+            const auto address = reinterpret_cast<std::uintptr_t>(clientUpdateSlot_);
+            const auto page = address - address % static_cast<std::uintptr_t>(pageSize);
+            auto* mapping = reinterpret_cast<void*>(page);
+            if (mprotect(mapping, pageSize, PROT_READ | PROT_WRITE) == 0) {
+                void* expected = reinterpret_cast<void*>(&hookClientInstanceUpdate);
+                __atomic_compare_exchange_n(clientUpdateSlot_, &expected,
+                                            reinterpret_cast<void*>(signatures_.clientInstanceUpdate),
+                                            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+                mprotect(mapping, pageSize, PROT_READ);
+            }
+        }
+        clientUpdateSlot_ = nullptr;
+    }
     levelDtorHook_.reset();
     clientUpdateHook_.reset();
     normalTickHook_.reset();

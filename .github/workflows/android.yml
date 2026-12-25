@@ -50,7 +50,7 @@ jobs:
       - name: Report build errors
         if: failure()
         run: |
-          tail -n 120 build.log | while IFS= read -r line; do
+          grep -n -E -C 4 'error:|Error|FAILED|fatal|undefined reference|No such file' build.log | while IFS= read -r line; do
             echo "::error::$line"
           done
 

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace as6 {
@@ -64,18 +65,32 @@ FnClientInstanceUpdate gOrigClientUpdate = nullptr;
 FnLevelInit gOrigLevelInit = nullptr;
 FnLevelDtor gOrigLevelDtor = nullptr;
 
+// Android 14+ uses ARM MTE/PAC pointer tags in the top bits (the game's
+// pointers look like 0xb400006f1fd3a0a0). The tag is not part of the address:
+// strip it before any dereference, /proc/self/maps lookup, or pointer compare.
+inline std::uintptr_t untagValue(const void* pointer) {
+    return reinterpret_cast<std::uintptr_t>(pointer) & 0x00FFFFFFFFFFFFFFULL;
+}
+
+inline void* untag(void* pointer) {
+    return reinterpret_cast<void*>(untagValue(pointer));
+}
+
 template <typename T>
 T readMem(const void* base, std::size_t offset) {
     T value{};
     if (!base) return value;
-    std::memcpy(&value, reinterpret_cast<const std::byte*>(base) + offset, sizeof(T));
+    std::memcpy(&value, reinterpret_cast<const std::byte*>(untagValue(base)) + offset, sizeof(T));
+    if constexpr (std::is_pointer_v<T>) {
+        value = reinterpret_cast<T>(untagValue(value));
+    }
     return value;
 }
 
 std::string readStringAt(const void* address) {
     if (!address) return {};
     try {
-        return *reinterpret_cast<const std::string*>(address);
+        return *reinterpret_cast<const std::string*>(untagValue(address));
     } catch (...) {
         return {};
     }
@@ -164,7 +179,7 @@ Vec3 readActorPosition(void* actor) {
 
 void hookNormalTick(void* actor) {
     if (gOrigNormalTick) gOrigNormalTick(actor);
-    BedrockBridge::get().handleActor(actor);
+    BedrockBridge::get().handleActor(untag(actor));
 }
 
 bool hookClientInstanceUpdate(void* client, bool a2, bool a3) {
@@ -187,7 +202,7 @@ bool hookLevelInit(void* level, const void* levelName, void* levelSettings,
 
 void* hookLevelDtor(void* level) {
     void* result = gOrigLevelDtor ? gOrigLevelDtor(level) : level;
-    if (BedrockBridge::get().currentLevel_.load(std::memory_order_acquire) == level) {
+    if (untag(BedrockBridge::get().currentLevel_.load(std::memory_order_acquire)) == untag(level)) {
         BedrockBridge::get().currentLevel_.store(nullptr, std::memory_order_release);
         BedrockBridge::get().resetEngine();
     }
@@ -232,6 +247,7 @@ std::uintptr_t moduleTextBase(const char* name) {
 }
 
 bool isExecutableAddress(std::uintptr_t address) {
+    address &= 0x00FFFFFFFFFFFFFFULL;
     if (!address) return false;
     for (const auto& region : moduleRegions("libminecraftpe.so")) {
         if (region.executable && address >= region.start && address < region.end) return true;
@@ -245,7 +261,7 @@ bool isExecutableAddress(std::uintptr_t address) {
 // whole process on the first tick of the new world.
 bool isReadableAddress(const void* address, std::size_t size = 1) {
     if (!address) return false;
-    const auto start = reinterpret_cast<std::uintptr_t>(address);
+    const auto start = untagValue(address);
     const auto end = start + size;
     FILE* maps = std::fopen("/proc/self/maps", "r");
     if (!maps) return false;
@@ -531,7 +547,7 @@ BedrockBridge& BedrockBridge::get() {
 void BedrockBridge::handleLevelInit(void* level) {
     auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
     logger.info("level init: level={} (client instance cleared)", level);
-    currentLevel_.store(level, std::memory_order_release);
+    currentLevel_.store(untag(level), std::memory_order_release);
     clientInstance_.store(nullptr, std::memory_order_release);
     if (engine_) engine_->reset();
 }
@@ -612,15 +628,17 @@ void BedrockBridge::handleActor(void* actor) {
         return;
     }
     if (!isReadableAddress(client, 0x100)) {
-        if (calls <= 5) logger.warn("client instance pointer is not readable: {}", client);
+        if (calls <= 5) logger.warn("client instance pointer is not readable: tagged={} untagged={:x}",
+                                    client, untagValue(client));
         return;
     }
+    if (calls <= 5) logger.info("client readable: tagged={} untagged={:x}", client, untagValue(client));
     if (!signatures_.clientInstanceGetLocalPlayer) {
         if (calls <= 5) logger.error("clientInstanceGetLocalPlayer unavailable");
         return;
     }
     void* localPlayer = reinterpret_cast<FnClientGetLocalPlayer>(signatures_.clientInstanceGetLocalPlayer)(client);
-    if (localPlayer != actor) {
+    if (untag(localPlayer) != actor) {
         if (calls <= 5) logger.info("actor is not local player: actor={} local={}", actor, localPlayer);
         return;
     }

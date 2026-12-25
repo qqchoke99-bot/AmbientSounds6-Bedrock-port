@@ -527,22 +527,38 @@ void BedrockBridge::resetEngine() {
 }
 
 void BedrockBridge::handleActor(void* actor) {
+    static int calls = 0;
+    auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+    if (++calls <= 5) logger.info("actor tick #{} actor={}", calls, actor);
     if (!actor || !engine_) return;
     void* client = clientInstance_.load(std::memory_order_acquire);
-    if (!client) return;
+    if (!client) {
+        if (calls <= 5) logger.warn("no client instance captured");
+        return;
+    }
     void* localPlayer = reinterpret_cast<FnClientGetLocalPlayer>(signatures_.clientInstanceGetLocalPlayer)(client);
-    if (localPlayer != actor) return;
+    if (localPlayer != actor) {
+        if (calls <= 5) logger.info("actor is not local player: actor={} local={}", actor, localPlayer);
+        return;
+    }
 
     void* dimension = readMem<void*>(actor, Off::Actor_mDimension);
-    if (!dimension) return;
+    if (!dimension) {
+        if (calls <= 5) logger.warn("actor has no dimension");
+        return;
+    }
     void* blockSource = readMem<void*>(dimension, Off::Dimension_mBlockSource);
-    if (!blockSource) return;
+    if (!blockSource) {
+        if (calls <= 5) logger.warn("dimension has no block source");
+        return;
+    }
     void* weather = readMem<void*>(dimension, Off::Dimension_mWeather);
     void* level = readMem<void*>(actor, Off::Actor_mLevel);
     if (level) currentLevel_.store(level, std::memory_order_release);
     BedrockWorld world(actor, level, dimension, blockSource, weather, signatures_);
     const Vec3 position = readActorPosition(actor);
     engine_->update(world, position, position.y + 1.62f);
+    if (calls <= 5) logger.info("engine updated at {} {} {}", position.x, position.y, position.z);
 }
 
 } // namespace as6

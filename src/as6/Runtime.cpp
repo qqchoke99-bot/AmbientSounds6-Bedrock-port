@@ -1,5 +1,6 @@
 #include "as6/Runtime.hpp"
 
+#include <pl/Logger.hpp>
 #include <pl/ModMenu.hpp>
 
 #include <fstream>
@@ -30,14 +31,20 @@ Runtime& Runtime::get() {
 
 bool Runtime::load(pl::mod::ModContext& context) {
     try {
+        auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
         const auto root = context.modRootPath();
         configFile_ = root / "config.txt";
         resourceRoot_ = root / "assets" / "ambientsounds";
         modId_ = context.id();
+        logger.info("loading from {}", root.string());
         loadConfig();
         FmodAudio::get().initialize(resourceRoot_, false);
         engine_ = std::make_unique<Engine>(resourceRoot_, FmodAudio::get());
-        if (!engine_->load()) return false;
+        if (!engine_->load()) {
+            logger.error("engine resource load failed");
+            return false;
+        }
+        logger.info("engine loaded");
         engine_->setVolume(settings_.masterVolume);
         engine_->setMuted(settings_.muted);
         registerMenu();
@@ -50,9 +57,15 @@ bool Runtime::load(pl::mod::ModContext& context) {
 }
 
 bool Runtime::enable(pl::mod::ModContext&) {
+    auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+    logger.info("enable: loaded={} engine={}", loaded_, engine_ != nullptr);
     if (!loaded_ || !engine_) return false;
-    if (!BedrockBridge::get().install(*engine_)) return false;
+    if (!BedrockBridge::get().install(*engine_)) {
+        logger.error("Bedrock bridge install failed");
+        return false;
+    }
     enabled_ = true;
+    logger.info("enabled");
     return true;
 }
 

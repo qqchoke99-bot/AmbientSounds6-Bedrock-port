@@ -15,6 +15,7 @@ struct BedrockSignatures {
     std::uintptr_t normalTick = 0;
     std::uintptr_t clientInstanceUpdate = 0;
     std::uintptr_t clientInstanceGetLocalPlayer = 0;
+    std::uintptr_t levelInit = 0;
     std::uintptr_t levelDtor = 0;
     std::uintptr_t time = 0;
     std::uintptr_t weatherIsRaining = 0;
@@ -70,11 +71,16 @@ public:
     BedrockSignatures signatures_;
     friend void hookNormalTick(void* actor);
     friend bool hookClientInstanceUpdate(void* client, bool a2, bool a3);
+    friend bool hookLevelInit(void* level, const void* levelName, void* levelSettings,
+                              void* experiments, const void* levelId,
+                              void* biomeOptLo, void* biomeOptHi);
     friend void* hookLevelDtor(void* level);
+    void handleLevelInit(void* level);
     std::atomic<void*> clientInstance_{nullptr};
     std::atomic<void*> currentLevel_{nullptr};
     pl::memory::HookHandle normalTickHook_;
     pl::memory::HookHandle clientUpdateHook_;
+    pl::memory::HookHandle levelInitHook_;
     pl::memory::HookHandle levelDtorHook_;
 };
 

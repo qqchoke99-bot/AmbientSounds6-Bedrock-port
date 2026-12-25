@@ -44,6 +44,9 @@ constexpr std::uint32_t ActorDefinitionIdentifierComponent = 0xdeb6534f;
 using FnNormalTick = void (*)(void*);
 using FnClientInstanceUpdate = bool (*)(void*, bool, bool);
 using FnClientGetLocalPlayer = void* (*)(void*);
+using FnLevelInit = bool (*)(void* level, const void* levelName, void* levelSettings,
+                             void* experiments, const void* levelId,
+                             void* biomeOptLo, void* biomeOptHi);
 using FnLevelDtor = void* (*)(void*);
 using FnTime = int (*)(void*);
 using FnWeatherIsRaining = bool (*)(void*);
@@ -58,6 +61,7 @@ using FnActorManagerList = std::vector<void*> (*)(void*);
 
 FnNormalTick gOrigNormalTick = nullptr;
 FnClientInstanceUpdate gOrigClientUpdate = nullptr;
+FnLevelInit gOrigLevelInit = nullptr;
 FnLevelDtor gOrigLevelDtor = nullptr;
 
 template <typename T>
@@ -168,6 +172,19 @@ bool hookClientInstanceUpdate(void* client, bool a2, bool a3) {
     return gOrigClientUpdate ? gOrigClientUpdate(client, a2, a3) : false;
 }
 
+bool hookLevelInit(void* level, const void* levelName, void* levelSettings,
+                   void* experiments, const void* levelId,
+                   void* biomeOptLo, void* biomeOptHi) {
+    const bool ok = gOrigLevelInit
+                        ? gOrigLevelInit(level, levelName, levelSettings, experiments,
+                                         levelId, biomeOptLo, biomeOptHi)
+                        : false;
+    if (ok) {
+        BedrockBridge::get().handleLevelInit(level);
+    }
+    return ok;
+}
+
 void* hookLevelDtor(void* level) {
     void* result = gOrigLevelDtor ? gOrigLevelDtor(level) : level;
     if (BedrockBridge::get().currentLevel_.load(std::memory_order_acquire) == level) {
@@ -222,6 +239,33 @@ bool isExecutableAddress(std::uintptr_t address) {
     return false;
 }
 
+// Captured game objects can go stale across level transitions. Check that a
+// pointer still covers a readable mapping before dereferencing it or handing
+// it to a game function; otherwise a freed ClientInstance/Actor crashes the
+// whole process on the first tick of the new world.
+bool isReadableAddress(const void* address, std::size_t size = 1) {
+    if (!address) return false;
+    const auto start = reinterpret_cast<std::uintptr_t>(address);
+    const auto end = start + size;
+    FILE* maps = std::fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+    char line[1024];
+    bool readable = false;
+    while (std::fgets(line, sizeof(line), maps)) {
+        std::uintptr_t regionStart = 0;
+        std::uintptr_t regionEnd = 0;
+        char perms[8] = {};
+        if (std::sscanf(line, "%lx-%lx %7s", &regionStart, &regionEnd, perms) != 3) continue;
+        if (perms[0] != 'r') continue;
+        if (start >= regionStart && end <= regionEnd) {
+            readable = true;
+            break;
+        }
+    }
+    std::fclose(maps);
+    return readable;
+}
+
 } // namespace
 
 bool BedrockSignatures::resolveAll() {
@@ -232,6 +276,8 @@ bool BedrockSignatures::resolveAll() {
         "? ? ? FC ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 59 D0 3B D5 ? ? ? 52 F5 03 02 2A";
     static const std::string localPlayerSig =
         "? ? ? D1 ? ? ? A9 ? ? ? F9 ? ? ? 91 53 D0 3B D5 E8 03 00 AA ? ? ? 91 ? ? ? F9 ? ? ? 91 ? ? ? F8 ? ? ? ? ? ? ? 91 ? ? ? ? ? ? ? 36 ? ? ? 91 ? ? ? 52 ? ? ? ? ? ? ? ? E0 03 1F AA ? ? ? F9 ? ? ? F8 1F 01 09 EB ? ? ? 54 ? ? ? A9 ? ? ? F9 ? ? ? 91 C0 03 5F D6 ? ? ? ? C0 03 5F D6";
+    static const std::string levelInitSig =
+        "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? A9 5C D0 3B D5 ? ? ? ? ? ? ? 91";
     static const std::string levelDtorSig =
         "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 56 D0 3B D5 ? ? ? ? ? ? ? 91 ? ? ? F9 F3 03 00 AA ? ? ? 91";
     static const std::string timeSig =
@@ -256,7 +302,7 @@ bool BedrockSignatures::resolveAll() {
         "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 F4 03 00 AA";
 
     const std::vector<std::string> signatures{
-        normalTickSig, clientUpdateSig, localPlayerSig, levelDtorSig, timeSig,
+        normalTickSig, clientUpdateSig, localPlayerSig, levelInitSig, levelDtorSig, timeSig,
         weatherRainingSig, weatherRainLevelSig, weatherLightningSig, biomeSig, blockSig,
         dimensionIdSig, brightnessSig, biomeTemperatureSig, actorListSig};
     auto resolved = pl::memory::resolveSignatures(signatures, kModule);
@@ -294,6 +340,7 @@ bool BedrockSignatures::resolveAll() {
     normalTick = accept(get(normalTickSig), "normalTick");
     clientInstanceUpdate = accept(get(clientUpdateSig), "clientInstanceUpdate");
     clientInstanceGetLocalPlayer = accept(get(localPlayerSig), "clientInstanceGetLocalPlayer");
+    levelInit = accept(get(levelInitSig), "levelInit");
     levelDtor = accept(get(levelDtorSig), "levelDtor");
     time = accept(get(timeSig), "time");
     weatherIsRaining = accept(get(weatherRainingSig), "weatherIsRaining");
@@ -321,6 +368,14 @@ bool BedrockSignatures::resolveAll() {
     biomeGetTemperature = fallback(biomeGetTemperature, 0x10aa0260, "biomeGetTemperature");
     actorManagerList = fallback(actorManagerList, 0x103b4e40, "actorManagerList");
 
+    logger.info("resolved: normalTick={:x} clientInstanceUpdate={:x} localPlayer={:x} levelInit={:x} levelDtor={:x} "
+                "time={:x} weatherRaining={:x} weatherRainLevel={:x} weatherLightning={:x} biome={:x} block={:x} "
+                "dimensionId={:x} brightness={:x} biomeTemperature={:x} actorManagerList={:x}",
+                normalTick, clientInstanceUpdate, clientInstanceGetLocalPlayer, levelInit, levelDtor, time,
+                weatherIsRaining, weatherGetRainLevel, weatherIsLightning, blockSourceGetBiome,
+                blockSourceGetBlock, blockSourceGetDimensionId, blockSourceGetBrightness,
+                biomeGetTemperature, actorManagerList);
+
     return normalTick != 0 && clientInstanceUpdate != 0 && clientInstanceGetLocalPlayer != 0 &&
            blockSourceGetBlock != 0 && blockSourceGetBiome != 0;
 }
@@ -332,6 +387,12 @@ BedrockWorld::BedrockWorld(void* player, void* level, void* dimension, void* blo
 
 BlockSample BedrockWorld::block(int x, int y, int z) {
     BlockSample result;
+    static int calls = 0;
+    if (calls++ < 5) {
+        pl::log::Logger::getOrCreate("AmbientSounds").info(
+            "block({},{},{}) blockSource={} readable={} fn={:x}", x, y, z, blockSource_,
+            blockSource_ && isReadableAddress(blockSource_, 0x100), signatures_.blockSourceGetBlock);
+    }
     if (!blockSource_ || !signatures_.blockSourceGetBlock) return result;
     const RawBlockPos position{x, y, z};
     const void* block = reinterpret_cast<FnBlockSourceGetBlock>(signatures_.blockSourceGetBlock)(blockSource_, position);
@@ -352,6 +413,12 @@ BlockSample BedrockWorld::block(int x, int y, int z) {
 }
 
 std::string BedrockWorld::biome(int x, int y, int z) {
+    static int calls = 0;
+    if (calls++ < 5) {
+        pl::log::Logger::getOrCreate("AmbientSounds").info(
+            "biome({},{},{}) blockSource={} readable={} fn={:x}", x, y, z, blockSource_,
+            blockSource_ && isReadableAddress(blockSource_, 0x100), signatures_.blockSourceGetBiome);
+    }
     if (!blockSource_ || !signatures_.blockSourceGetBiome) return "minecraft:plains";
     const RawBlockPos position{x, y, z};
     void* biome = reinterpret_cast<FnBlockSourceGetBiome>(signatures_.blockSourceGetBiome)(blockSource_, &position);
@@ -461,6 +528,14 @@ BedrockBridge& BedrockBridge::get() {
     return instance;
 }
 
+void BedrockBridge::handleLevelInit(void* level) {
+    auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+    logger.info("level init: level={} (client instance cleared)", level);
+    currentLevel_.store(level, std::memory_order_release);
+    clientInstance_.store(nullptr, std::memory_order_release);
+    if (engine_) engine_->reset();
+}
+
 bool BedrockBridge::install(Engine& engine) {
     engine_ = &engine;
     if (!signatures_.resolveAll()) {
@@ -481,6 +556,12 @@ bool BedrockBridge::install(Engine& engine) {
             reinterpret_cast<void*>(&hookClientInstanceUpdate),
             reinterpret_cast<void**>(&gOrigClientUpdate));
     }
+    if (signatures_.levelInit) {
+        levelInitHook_ = pl::memory::HookHandle(
+            reinterpret_cast<void*>(signatures_.levelInit),
+            reinterpret_cast<void*>(&hookLevelInit),
+            reinterpret_cast<void**>(&gOrigLevelInit));
+    }
     if (signatures_.levelDtor) {
         levelDtorHook_ = pl::memory::HookHandle(
             reinterpret_cast<void*>(signatures_.levelDtor),
@@ -488,10 +569,12 @@ bool BedrockBridge::install(Engine& engine) {
             reinterpret_cast<void**>(&gOrigLevelDtor));
     }
 
-    logger.info("hook targets: normalTick={:x} clientInstanceUpdate={:x} levelDtor={:x}",
-                signatures_.normalTick, signatures_.clientInstanceUpdate, signatures_.levelDtor);
+    logger.info("hook targets: normalTick={:x} clientInstanceUpdate={:x} levelInit={:x} levelDtor={:x}",
+                signatures_.normalTick, signatures_.clientInstanceUpdate,
+                signatures_.levelInit, signatures_.levelDtor);
     if (!normalTickHook_.installed()) logger.error("normalTick hook failed");
     if (!clientUpdateHook_.installed()) logger.error("clientInstanceUpdate hook failed");
+    if (signatures_.levelInit && !levelInitHook_.installed()) logger.warn("levelInit hook failed");
     if (!normalTickHook_.installed() || !clientUpdateHook_.installed()) {
         uninstall();
         return false;
@@ -502,6 +585,7 @@ bool BedrockBridge::install(Engine& engine) {
 
 void BedrockBridge::uninstall() {
     levelDtorHook_.reset();
+    levelInitHook_.reset();
     clientUpdateHook_.reset();
     normalTickHook_.reset();
     clientInstance_.store(nullptr, std::memory_order_release);
@@ -509,6 +593,7 @@ void BedrockBridge::uninstall() {
     engine_ = nullptr;
     gOrigNormalTick = nullptr;
     gOrigClientUpdate = nullptr;
+    gOrigLevelInit = nullptr;
     gOrigLevelDtor = nullptr;
 }
 
@@ -524,6 +609,10 @@ void BedrockBridge::handleActor(void* actor) {
     void* client = clientInstance_.load(std::memory_order_acquire);
     if (!client) {
         if (calls <= 5) logger.warn("no client instance captured");
+        return;
+    }
+    if (!isReadableAddress(client, 0x100)) {
+        if (calls <= 5) logger.warn("client instance pointer is not readable: {}", client);
         return;
     }
     if (!signatures_.clientInstanceGetLocalPlayer) {
@@ -548,11 +637,24 @@ void BedrockBridge::handleActor(void* actor) {
     }
     void* weather = readMem<void*>(dimension, Off::Dimension_mWeather);
     void* level = readMem<void*>(actor, Off::Actor_mLevel);
-    if (level) currentLevel_.store(level, std::memory_order_release);
+    if (level) {
+        const void* previousLevel = currentLevel_.exchange(level, std::memory_order_acq_rel);
+        if (previousLevel && previousLevel != level) {
+            // Level transition without a Level::init hook: drop the old
+            // ClientInstance and rebuild engine state instead of calling into
+            // a freed object on the first tick of the new world.
+            clientInstance_.store(nullptr, std::memory_order_release);
+            if (engine_) engine_->reset();
+            if (calls <= 5) logger.info("level changed {} -> {}; client instance cleared", previousLevel, level);
+        }
+    }
     BedrockWorld world(actor, level, dimension, blockSource, weather, signatures_);
     const Vec3 position = readActorPosition(actor);
+    if (calls <= 5) logger.info("actor tick #{}: actor={} dimension={} blockSource={} weather={} level={} pos={},{},{}",
+                                calls, actor, dimension, blockSource, weather, level,
+                                position.x, position.y, position.z);
     engine_->update(world, position, position.y + 1.62f);
-    if (calls <= 5) logger.info("engine updated at {} {} {}", position.x, position.y, position.z);
+    if (calls <= 5) logger.info("engine update returned for actor tick #{} at {} {} {}", calls, position.x, position.y, position.z);
 }
 
 } // namespace as6

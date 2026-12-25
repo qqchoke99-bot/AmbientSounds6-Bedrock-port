@@ -401,8 +401,18 @@ BedrockWorld::BedrockWorld(void* player, void* level, void* dimension, void* blo
     : player_(player), level_(level), dimension_(dimension), blockSource_(blockSource),
       weather_(weather), signatures_(signatures) {}
 
+namespace {
+int g_worldTraceCalls = 0;
+void traceWorld(const char* name) {
+    if (g_worldTraceCalls++ < 80) {
+        pl::log::Logger::getOrCreate("AmbientSounds").info("world::{}", name);
+    }
+}
+} // namespace
+
 BlockSample BedrockWorld::block(int x, int y, int z) {
     BlockSample result;
+    traceWorld("block");
     static int calls = 0;
     if (calls++ < 5) {
         pl::log::Logger::getOrCreate("AmbientSounds").info(
@@ -429,6 +439,7 @@ BlockSample BedrockWorld::block(int x, int y, int z) {
 }
 
 std::string BedrockWorld::biome(int x, int y, int z) {
+    traceWorld("biome");
     static int calls = 0;
     if (calls++ < 5) {
         pl::log::Logger::getOrCreate("AmbientSounds").info(
@@ -446,6 +457,7 @@ std::string BedrockWorld::biome(int x, int y, int z) {
 }
 
 double BedrockWorld::biomeTemperature(int x, int y, int z) {
+    traceWorld("biomeTemperature");
     if (blockSource_ && signatures_.biomeGetTemperature) {
         const RawBlockPos position{x, y, z};
         void* biome = reinterpret_cast<FnBlockSourceGetBiome>(signatures_.blockSourceGetBiome)(blockSource_, &position);
@@ -464,6 +476,7 @@ double BedrockWorld::biomeTemperature(int x, int y, int z) {
 }
 
 int BedrockWorld::light(int x, int y, int z) {
+    traceWorld("light");
     if (blockSource_ && signatures_.blockSourceGetBrightness) {
         const RawBlockPos position{x, y, z};
         const int value = reinterpret_cast<FnBlockSourceGetBrightness>(signatures_.blockSourceGetBrightness)(blockSource_, position);
@@ -473,6 +486,7 @@ int BedrockWorld::light(int x, int y, int z) {
 }
 
 std::string BedrockWorld::dimensionId() {
+    traceWorld("dimensionId");
     if (blockSource_ && signatures_.blockSourceGetDimensionId) {
         const int id = reinterpret_cast<FnBlockSourceGetDimensionId>(signatures_.blockSourceGetDimensionId)(blockSource_);
         if (id == 1) return "minecraft:nether";
@@ -484,6 +498,7 @@ std::string BedrockWorld::dimensionId() {
 }
 
 int BedrockWorld::timeOfDay() {
+    traceWorld("timeOfDay");
     if (level_ && signatures_.time) {
         const int value = reinterpret_cast<FnTime>(signatures_.time)(level_);
         return std::clamp(value, 0, 23999);
@@ -492,6 +507,7 @@ int BedrockWorld::timeOfDay() {
 }
 
 bool BedrockWorld::raining() {
+    traceWorld("raining");
     if (weather_ && signatures_.weatherIsRaining &&
         reinterpret_cast<FnWeatherIsRaining>(signatures_.weatherIsRaining)(weather_)) return true;
     if (weather_ && signatures_.weatherGetRainLevel &&
@@ -500,11 +516,13 @@ bool BedrockWorld::raining() {
 }
 
 bool BedrockWorld::thundering() {
+    traceWorld("thundering");
     return weather_ && signatures_.weatherIsLightning &&
            reinterpret_cast<FnWeatherIsLightning>(signatures_.weatherIsLightning)(weather_);
 }
 
 bool BedrockWorld::rainingAt(int x, int y, int z) {
+    traceWorld("rainingAt");
     if (!raining()) return false;
     for (int dy = 1; dy <= 64; ++dy) {
         if (block(x, y + dy, z).solid) return false;
@@ -513,6 +531,7 @@ bool BedrockWorld::rainingAt(int x, int y, int z) {
 }
 
 std::vector<EntitySample> BedrockWorld::nearbyEntities(Vec3 position) {
+    traceWorld("nearbyEntities");
     std::vector<EntitySample> result;
     if (!level_ || !signatures_.actorManagerList) return result;
     void* manager = readMem<void*>(level_, Off::Level_mActorManager);

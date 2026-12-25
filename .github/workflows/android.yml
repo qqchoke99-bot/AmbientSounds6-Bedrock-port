@@ -38,13 +38,21 @@ jobs:
 
       - name: Build
         run: |
+          set -o pipefail
           cmake -S . -B build-android \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI="$ANDROID_ABI" \
             -DANDROID_PLATFORM="$ANDROID_PLATFORM" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DAS6_BUILD_TESTS=OFF
-          cmake --build build-android --parallel
+            -DAS6_BUILD_TESTS=OFF 2>&1 | tee build.log
+          cmake --build build-android --parallel 2>&1 | tee -a build.log
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          tail -n 120 build.log | while IFS= read -r line; do
+            echo "::error::$line"
+          done
 
       - name: Package
         run: |

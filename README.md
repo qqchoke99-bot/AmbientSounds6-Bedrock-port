@@ -23,7 +23,7 @@ Other Minecraft versions, Android ABIs, and launchers are not supported by this 
 
 ## Build
 
-The release workflow builds with the Android NDK and packages:
+The release workflow builds with the Android NDK and uploads `ambientsounds-6.4.1-bedrock-1.26.62.1.levipack` as a workflow artifact. The pack contains:
 
 ```text
 ambientsounds/

@@ -2,7 +2,6 @@ name: Build Android arm64
 
 on:
   push:
-    branches: [ main ]
   pull_request:
   workflow_dispatch:
 
@@ -20,8 +19,22 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Set up Android NDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Locate Android NDK
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            NDK_DIR="$(find /usr/local/lib/android/sdk/ndk -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -n 1)"
+            if [ -z "$NDK_DIR" ]; then
+              echo "Android NDK not found" >&2
+              exit 1
+            fi
+            echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          fi
+          echo "Using Android NDK: $ANDROID_NDK_HOME"
 
       - name: Build
         run: |
@@ -37,9 +50,9 @@ jobs:
         run: |
           python3 scripts/package_mod.py \
             --library build-android/libambientsounds.so \
-            --output ambientsounds-6.4.1-bedrock-1.26.62.1.zip
+            --output ambientsounds-6.4.1-bedrock-1.26.62.1.levipack
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ambientsounds-6.4.1-bedrock-1.26.62.1
-          path: ambientsounds-6.4.1-bedrock-1.26.62.1.zip
+          name: ambientsounds-6.4.1-bedrock-1.26.62.1.levipack
+          path: ambientsounds-6.4.1-bedrock-1.26.62.1.levipack

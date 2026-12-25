@@ -32,17 +32,12 @@ def main() -> None:
         shutil.copytree(ROOT / "assets/ambientsounds", package / "assets/ambientsounds")
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        levipack = args.output.with_suffix(".levipack")
-        with zipfile.ZipFile(levipack, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(package.rglob("*")):
                 if path.is_file():
                     archive.write(path, Path("ambientsounds") / path.relative_to(package))
 
-        with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(levipack, levipack.name)
-        levipack.unlink()
-
-    print(f"Packaged {args.output} containing {args.output.with_suffix('.levipack').name}")
+    print(f"Packaged {args.output}")
 
 
 if __name__ == "__main__":

@@ -458,10 +458,10 @@ std::string BedrockWorld::biome(int x, int y, int z) {
 
 double BedrockWorld::biomeTemperature(int x, int y, int z) {
     traceWorld("biomeTemperature");
-    // PresenceFootsteps never calls a Biome::getTemperature game function; its
-    // signature here was unverified and crashed the process. Derive the
-    // temperature from the biome id instead (safe, and sufficient for the
-    // snow/desert ambience checks).
+    // RE-verified: Biome::getTemperature takes THREE arguments (this, pos,
+    // defaultTemperature); the old two-arg call passed a garbage x2 and crashed.
+    // Derive the temperature from the biome id instead (safe, and sufficient for
+    // the snow/desert ambience checks).
     const auto id = normalizeId(biome(x, y, z));
     if (id.find("desert") != std::string::npos || id.find("mesa") != std::string::npos) return 2.0;
     if (id.find("jungle") != std::string::npos) return 1.5;
@@ -472,13 +472,16 @@ double BedrockWorld::biomeTemperature(int x, int y, int z) {
 }
 
 int BedrockWorld::light(int x, int y, int z) {
-    (void)x;
-    (void)y;
-    (void)z;
     traceWorld("light");
-    // PresenceFootsteps never calls BlockSource::getBrightness; the signature
-    // here was unverified. Return full light and let the engine's sky-access
-    // block scan drive cave/night detection instead of risking a bad call.
+    // RE-verified against 1.26.62.1: BlockSource::getBrightness(this, BlockPos&)
+    // forwards to a vtable call and returns the light level. Safe to call for
+    // sky/block-light cave detection.
+    if (blockSource_ && signatures_.blockSourceGetBrightness) {
+        const RawBlockPos position{x, y, z};
+        const int value =
+            reinterpret_cast<FnBlockSourceGetBrightness>(signatures_.blockSourceGetBrightness)(blockSource_, position);
+        return std::clamp(value, 0, 15);
+    }
     return 15;
 }
 

@@ -429,7 +429,7 @@ private:
     Environment environment_;
     std::mt19937_64 random_;
     std::uint64_t tick_ = 0;
-    const Dimension* currentDimension_ = nullptr;
+    Dimension* currentDimension_ = nullptr;
 
     std::vector<BlockGroup> blockGroups_;
     std::unordered_map<std::string, std::size_t> blockGroupIndices_;

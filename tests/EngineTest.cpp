@@ -36,8 +36,12 @@ public:
 
 class MockWorld final : public as6::World {
 public:
-    as6::BlockSample block(int, int, int) override {
-        return {"minecraft:stone", true, false, false};
+    as6::BlockSample block(int, int y, int) override {
+        // Air at/above the player, grass ground below, so the air-pocket scan
+        // finds the "grass" feature and the plains region (a general region)
+        // matches in the overworld.
+        if (y >= 64) return {"minecraft:air", false, false, false};
+        return {"minecraft:grass_block", true, false, false};
     }
 
     std::string biome(int, int, int) override { return "minecraft:plains"; }

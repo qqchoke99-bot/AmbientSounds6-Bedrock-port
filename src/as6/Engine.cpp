@@ -464,7 +464,7 @@ void Engine::selectDimensionAndBiomes() {
     // The bridge maps Bedrock's numeric dimension to the Java-compatible names used by assets.
     if (environment_.dimensionId.empty()) environment_.dimensionId = "minecraft:overworld";
     currentDimension_ = nullptr;
-    for (const auto& dimension : dimensions_) {
+    for (auto& dimension : dimensions_) {
         bool matches = false;
         if (!dimension.dimensionNames.empty()) {
             for (const auto& name : dimension.dimensionNames) {
@@ -790,7 +790,10 @@ void Engine::updateRegions() {
         region.active = any;
     };
     for (auto& [name, region] : generalRegions_) updateOne(region);
-    for (auto& dimension : dimensions_) for (auto& region : dimension.regions) updateOne(region);
+    // Dimension-scoped regions (e.g. the nether's "suspense" ambience) must only
+    // evaluate in their own dimension. Iterating every dimension made the nether
+    // sound play in the overworld. generalRegions_ still play everywhere.
+    if (currentDimension_) for (auto& region : currentDimension_->regions) updateOne(region);
 }
 
 void Engine::updateSoundAim(Sound& sound, const std::optional<Selection>& regionSelection) {
@@ -866,7 +869,7 @@ void Engine::fastTick() {
         }
     };
     for (auto& [name, region] : generalRegions_) collect(region);
-    for (auto& dimension : dimensions_) for (auto& region : dimension.regions) collect(region);
+    if (currentDimension_) for (auto& region : currentDimension_->regions) collect(region);
     auto tickRegion = [&](Region& region) {
         for (auto& sound : region.sounds) {
             double mute = 0.0;
@@ -880,7 +883,7 @@ void Engine::fastTick() {
         }
     };
     for (auto& [name, region] : generalRegions_) tickRegion(region);
-    for (auto& dimension : dimensions_) for (auto& region : dimension.regions) tickRegion(region);
+    if (currentDimension_) for (auto& region : currentDimension_->regions) tickRegion(region);
 }
 
 int Engine::randomFile(const Sound& sound, std::optional<int> except) {

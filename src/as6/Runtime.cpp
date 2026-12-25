@@ -1,15 +1,10 @@
 #include "as6/Runtime.hpp"
 
-#include <pl/Logger.hpp>
 #include <pl/ModMenu.hpp>
 
 #include <fstream>
 #include <iostream>
 #include <sstream>
-
-__attribute__((constructor)) static void as6LibraryLoaded() {
-    pl::log::Logger::getOrCreate("AmbientSounds").info("library loaded");
-}
 
 namespace as6 {
 namespace {
@@ -35,12 +30,18 @@ Runtime& Runtime::get() {
 
 bool Runtime::load(pl::mod::ModContext& context) {
     try {
-        auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+        auto& logger = context.logger();
         const auto root = context.modRootPath();
-        configFile_ = root / "config.txt";
-        resourceRoot_ = root / "assets" / "ambientsounds";
+        configFile_ = context.configDir() / "config.txt";
         modId_ = context.id();
-        logger.info("loading from {}", root.string());
+        resourceRoot_ = context.resourceDir() / "ambientsounds";
+        if (!std::filesystem::exists(resourceRoot_)) {
+            resourceRoot_ = root / "assets" / "ambientsounds";
+        }
+        if (!std::filesystem::exists(resourceRoot_)) {
+            resourceRoot_ = root / "ambientsounds";
+        }
+        logger.info("loading from {}", resourceRoot_.string());
         loadConfig();
         FmodAudio::get().initialize(resourceRoot_, false);
         engine_ = std::make_unique<Engine>(resourceRoot_, FmodAudio::get());
@@ -60,10 +61,11 @@ bool Runtime::load(pl::mod::ModContext& context) {
     }
 }
 
-bool Runtime::enable(pl::mod::ModContext&) {
-    auto& logger = pl::log::Logger::getOrCreate("AmbientSounds");
+bool Runtime::enable(pl::mod::ModContext& context) {
+    auto& logger = context.logger();
     logger.info("enable: loaded={} engine={}", loaded_, engine_ != nullptr);
     if (!loaded_ || !engine_) return false;
+    FmodAudio::get().initialize(resourceRoot_, true);
     if (!BedrockBridge::get().install(*engine_)) {
         logger.error("Bedrock bridge install failed");
         return false;

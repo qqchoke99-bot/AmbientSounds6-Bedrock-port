@@ -5,6 +5,8 @@
   "version": "6.4.1-bedrock.1",
   "entry": "libambientsounds.so",
   "icon": "icon.png",
+  "overwrite_files": ["icon.png"],
+  "overwrite_folders": ["resources/ambientsounds"],
   "description": "AmbientSounds 6 environmental ambience for Minecraft Bedrock 1.26.62.1 on LeviLauncher.",
   "target": {
     "platform": "android",

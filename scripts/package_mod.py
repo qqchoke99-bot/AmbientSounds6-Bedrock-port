@@ -29,7 +29,7 @@ def main() -> None:
         shutil.copy2(ROOT / "dist/manifest.json", package / "manifest.json")
         shutil.copy2(ROOT / "assets/icon.png", package / "icon.png")
         shutil.copy2(library, package / "libambientsounds.so")
-        shutil.copytree(ROOT / "assets/ambientsounds", package / "assets/ambientsounds")
+        shutil.copytree(ROOT / "assets/ambientsounds", package / "resources/ambientsounds")
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED) as archive:

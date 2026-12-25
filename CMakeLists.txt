@@ -22,15 +22,39 @@ if(AS6_BUILD_TESTS AND NOT ANDROID)
 endif()
 
 if(ANDROID)
-    add_subdirectory(third_party/preloader-android)
+    include(FetchContent)
+    if(NOT TARGET preloader)
+        FetchContent_Declare(
+            preloader
+            GIT_REPOSITORY https://github.com/LiteLDev/preloader-android.git
+            GIT_TAG main
+        )
+        FetchContent_MakeAvailable(preloader)
+    endif()
+
     add_library(ambientsounds SHARED
         src/as6/EngineConditions.cpp
         src/as6/Engine.cpp
         src/as6/Bedrock.cpp
         src/as6/Audio.cpp
         src/as6/Runtime.cpp)
-    target_include_directories(ambientsounds PRIVATE src third_party/preloader-android/src)
-    target_compile_options(ambientsounds PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
+    set_target_properties(ambientsounds PROPERTIES OUTPUT_NAME "ambientsounds")
+    target_include_directories(ambientsounds PRIVATE src)
     find_library(AS6_LOG_LIB log REQUIRED)
-    target_link_libraries(ambientsounds PRIVATE preloader nlohmann_json::nlohmann_json ${AS6_LOG_LIB})
+    find_library(AS6_ANDROID_LIB android REQUIRED)
+    target_link_libraries(ambientsounds PRIVATE
+        preloader
+        nlohmann_json::nlohmann_json
+        fmt::fmt
+        ${AS6_LOG_LIB}
+        ${AS6_ANDROID_LIB}
+        dl)
+    target_compile_options(ambientsounds PRIVATE
+        -Wall -Wextra
+        -fvisibility=hidden -fvisibility-inlines-hidden
+        -ffunction-sections -fdata-sections)
+    target_link_options(ambientsounds PRIVATE
+        -Wl,--gc-sections
+        -Wl,--hash-style=gnu
+        -Wl,-z,max-page-size=16384)
 endif()

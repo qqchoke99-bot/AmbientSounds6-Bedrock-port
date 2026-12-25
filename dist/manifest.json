@@ -1,0 +1,16 @@
+{
+  "type": "preload-native",
+  "name": "AmbientSounds 6",
+  "author": "CreativeMD (Bedrock Port)",
+  "version": "6.4.1-bedrock.1",
+  "entry": "libambientsounds.so",
+  "icon": "icon.png",
+  "description": "AmbientSounds 6 environmental ambience for Minecraft Bedrock 1.26.62.1 on LeviLauncher.",
+  "target": {
+    "platform": "android",
+    "game": "minecraft-bedrock",
+    "version": "1.26.62.1",
+    "launcher": "LeviLauncher 1.7.3",
+    "abi": "arm64-v8a"
+  }
+}

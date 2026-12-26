@@ -47,7 +47,13 @@ def build_manifest(values: dict[str, str]) -> dict[str, object]:
         "entry": "libambientsounds.so",
         "icon": "icon.png",
         "overwrite_files": ["icon.png"],
-        "overwrite_folders": ["resources/ambientsounds"],
+        "overwrite_folders": [
+            # Current layout: resources/ambientsounds (LeviLauncher convention).
+            "resources/ambientsounds",
+            # Legacy layout: an early package copied assets/ambientsounds alongside
+            # resources/. Listing it makes new packages remove the stale duplicate.
+            "assets/ambientsounds",
+        ],
     }
 
 
